@@ -2408,15 +2408,39 @@ noinline static int copy_clone_args_from_user(struct kernel_clone_args *kargs,
 {
 	struct clone_args args;
 	pid_t *kset_tid = kargs->set_tid;
+	size_t ksize = sizeof(args);
 
 	if (unlikely(size > PAGE_SIZE))
 		return -E2BIG;
 
-	if (unlikely(size < sizeof(struct clone_args)))
+	if (unlikely(size < CLONE_ARGS_SIZE_VER0))
 		return -EINVAL;
 
 	if (unlikely(!access_ok(VERIFY_READ, uargs, size)))
 		return -EFAULT;
+
+	/*
+	 * The backport never copied the struct from userspace, so `args` was
+	 * uninitialized stack data (glibc >= 2.34 threads looped forever on
+	 * -ERESTARTNOINTR). Follow upstream copy_struct_from_user(): copy the
+	 * common prefix, zero-fill older/smaller structs, and accept a newer/
+	 * larger struct only if the fields we don't know about are zero.
+	 */
+	memset(&args, 0, ksize);
+	if (copy_from_user(&args, uargs, min(size, ksize)))
+		return -EFAULT;
+	if (size > ksize) {
+		const u8 __user *rest = (const u8 __user *)uargs + ksize;
+		size_t i;
+		u8 b;
+
+		for (i = 0; i < size - ksize; i++) {
+			if (get_user(b, rest + i))
+				return -EFAULT;
+			if (b)
+				return -E2BIG;
+		}
+	}
 
 	if (unlikely(args.set_tid_size > MAX_PID_NS_LEVEL))
 		return -EINVAL;
@@ -2457,7 +2481,34 @@ noinline static int copy_clone_args_from_user(struct kernel_clone_args *kargs,
 	return 0;
 }
 
-static bool clone3_args_valid(const struct kernel_clone_args *kargs)
+/*
+ * Upstream clone3_stack_valid(): clone3 passes the stack *base* plus its
+ * size, but copy_thread_tls() wants the initial stack pointer. The backport
+ * lacked this, so new threads started at the lowest address of their stack
+ * (glibc: "advise_stack_range: assertion failed: freesize < size").
+ */
+static inline bool clone3_stack_valid(struct kernel_clone_args *kargs)
+{
+	if (kargs->stack == 0) {
+		if (kargs->stack_size > 0)
+			return false;
+	} else {
+		if (kargs->stack_size == 0)
+			return false;
+
+		if (!access_ok(VERIFY_WRITE, (void __user *)kargs->stack,
+			       kargs->stack_size))
+			return false;
+
+#if !defined(CONFIG_STACK_GROWSUP) && !defined(CONFIG_IA64)
+		kargs->stack += kargs->stack_size;
+#endif
+	}
+
+	return true;
+}
+
+static bool clone3_args_valid(struct kernel_clone_args *kargs)
 {
 	/* Verify that no unknown flags are passed along. */
 	if (kargs->flags & ~(CLONE_LEGACY_FLAGS | CLONE_CLEAR_SIGHAND))
@@ -2476,6 +2527,9 @@ static bool clone3_args_valid(const struct kernel_clone_args *kargs)
 
 	if ((kargs->flags & (CLONE_THREAD | CLONE_PARENT)) &&
 	    kargs->exit_signal)
+		return false;
+
+	if (!clone3_stack_valid(kargs))
 		return false;
 
 	return true;
