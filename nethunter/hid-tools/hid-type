@@ -1,0 +1,4 @@
+#!/system/bin/sh
+# HID keyboard helper. Root (su) ilə işlət.
+if [ "$1" = "setup" ]; then exec sh /data/local/tmp/hid_setup.sh; fi
+exec chroot /data/local/nhsystem/kalifs /usr/bin/python3 /root/hid_type.py "$@"

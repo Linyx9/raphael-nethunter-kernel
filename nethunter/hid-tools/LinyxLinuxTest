@@ -1,0 +1,11 @@
+REM Linyx-NH tehlukesiz Linux HID testi
+DELAY 1500
+STRING === Linyx-NH kernel HID attack ishleyir ===
+ENTER
+STRING Herfler: abcdefghijklmnopqrstuvwxyz
+ENTER
+STRING Reqemler: 1234567890
+ENTER
+STRING Simvollar: !@#$%^&*()-_=+[]{};:
+ENTER
+STRING Test ugurludur.
